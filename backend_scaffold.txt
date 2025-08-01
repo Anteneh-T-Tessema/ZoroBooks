@@ -1,0 +1,361 @@
+// Backend scaffolding for Aria Finance (Node.js + TypeScript + PostgreSQL)
+// This is a minimal Express + TypeORM starter
+
+// 1. package.json
+{
+  "name": "aria-finance-backend",
+  "version": "1.0.0",
+  "main": "dist/index.js",
+  "scripts": {
+    "start": "ts-node src/index.ts",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "pg": "^8.11.1",
+    "reflect-metadata": "^0.1.13",
+    "typeorm": "^0.3.17"
+  },
+  "devDependencies": {
+    "ts-node": "^10.9.1",
+    "typescript": "^5.4.5"
+  }
+}
+
+// 2. tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "commonjs",
+    "outDir": "dist",
+    "rootDir": "src",
+    "strict": true,
+    "esModuleInterop": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true
+  }
+}
+
+// 3. src/index.ts
+import "reflect-metadata";
+import express from "express";
+import { DataSource } from "typeorm";
+import { Organization } from "./models/Organization";
+import { User } from "./models/User";
+
+import { ChartOfAccounts } from "./models/ChartOfAccounts";
+import { BankTransaction } from "./models/BankTransaction";
+import { GeneralLedgerEntry } from "./models/GeneralLedgerEntry";
+import { GeneralLedgerLine } from "./models/GeneralLedgerLine";
+
+import { Pool } from "pg";
+
+import { validate as uuidValidate } from "uuid";
+
+const app = express();
+app.use(express.json());
+
+// Error handling middleware
+
+// Custom error handler
+app.use((err, req, res, next) => {
+  if (err.status) {
+    res.status(err.status).json({ error: err.message });
+  } else {
+    console.error(err);
+    res.status(500).json({ error: err.message || "Internal Server Error" });
+  }
+});
+
+export const AppDataSource = new DataSource({
+  type: "postgres",
+  host: "localhost",
+  port: 5432,
+  username: "postgres",
+  password: "",
+  database: "aria_finance",
+  entities: [Organization, User, ChartOfAccounts, BankTransaction, GeneralLedgerEntry, GeneralLedgerLine],
+  synchronize: true,
+});
+
+AppDataSource.initialize().then(() => {
+  app.get("/organizations", async (req, res) => {
+    const orgs = await AppDataSource.getRepository(Organization).find();
+    res.json(orgs);
+  });
+
+  app.post("/organizations", async (req, res) => {
+    const { id, name } = req.body;
+    if (!id || !uuidValidate(id)) {
+      return res.status(400).json({ error: "Valid UUID id required" });
+    }
+    if (!name || typeof name !== "string") {
+      return res.status(400).json({ error: "Valid name required" });
+    }
+    try {
+      const org = AppDataSource.getRepository(Organization).create(req.body);
+      await AppDataSource.getRepository(Organization).save(org);
+      res.json(org);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/users", async (req, res) => {
+    const users = await AppDataSource.getRepository(User).find();
+    res.json(users);
+  });
+
+  app.post("/users", async (req, res) => {
+    const { id, organization_id, email, password_hash, role } = req.body;
+    if (!id || !uuidValidate(id)) {
+      return res.status(400).json({ error: "Valid UUID id required" });
+    }
+    if (!organization_id || !uuidValidate(organization_id)) {
+      return res.status(400).json({ error: "Valid UUID organization_id required" });
+    }
+    if (!email || typeof email !== "string" || !email.includes("@")) {
+      return res.status(400).json({ error: "Valid email required" });
+    }
+    if (!password_hash || typeof password_hash !== "string") {
+      return res.status(400).json({ error: "Valid password_hash required" });
+    }
+    if (!role || typeof role !== "string") {
+      return res.status(400).json({ error: "Valid role required" });
+    }
+    try {
+      const user = AppDataSource.getRepository(User).create(req.body);
+      await AppDataSource.getRepository(User).save(user);
+      res.json(user);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Chart of Accounts endpoints
+  app.get("/accounts", async (req, res) => {
+    const accounts = await AppDataSource.getRepository(ChartOfAccounts).find();
+    res.json(accounts);
+  });
+
+  app.post("/accounts", async (req, res) => {
+    const { id, organization_id, account_name, account_type, account_code } = req.body;
+    if (!id || !uuidValidate(id)) {
+      return res.status(400).json({ error: "Valid UUID id required" });
+    }
+    if (!organization_id || !uuidValidate(organization_id)) {
+      return res.status(400).json({ error: "Valid UUID organization_id required" });
+    }
+    if (!account_name || typeof account_name !== "string") {
+      return res.status(400).json({ error: "Valid account_name required" });
+    }
+    if (!account_type || !["Asset","Liability","Equity","Revenue","Expense"].includes(account_type)) {
+      return res.status(400).json({ error: "Valid account_type required" });
+    }
+    try {
+      const account = AppDataSource.getRepository(ChartOfAccounts).create(req.body);
+      await AppDataSource.getRepository(ChartOfAccounts).save(account);
+      res.json(account);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Bank Transactions endpoints
+  app.get("/bank-transactions", async (req, res) => {
+    const txs = await AppDataSource.getRepository(BankTransaction).find();
+    res.json(txs);
+  });
+
+  app.post("/bank-transactions", async (req, res) => {
+    const { id, organization_id, bank_account_id, date, amount } = req.body;
+    if (!id || !uuidValidate(id)) {
+      return res.status(400).json({ error: "Valid UUID id required" });
+    }
+    if (!organization_id || !uuidValidate(organization_id)) {
+      return res.status(400).json({ error: "Valid UUID organization_id required" });
+    }
+    if (!bank_account_id || typeof bank_account_id !== "string") {
+      return res.status(400).json({ error: "Valid bank_account_id required" });
+    }
+    if (!date || isNaN(Date.parse(date))) {
+      return res.status(400).json({ error: "Valid date required" });
+    }
+    if (typeof amount !== "number") {
+      return res.status(400).json({ error: "Valid numeric amount required" });
+    }
+    try {
+      const tx = AppDataSource.getRepository(BankTransaction).create(req.body);
+      await AppDataSource.getRepository(BankTransaction).save(tx);
+      res.json(tx);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // General Ledger Entries endpoints
+  app.get("/ledger-entries", async (req, res) => {
+    const entries = await AppDataSource.getRepository(GeneralLedgerEntry).find();
+    res.json(entries);
+  });
+
+  app.post("/ledger-entries", async (req, res) => {
+    const { id, organization_id, date, description, created_by } = req.body;
+    if (!id || !uuidValidate(id)) {
+      return res.status(400).json({ error: "Valid UUID id required" });
+    }
+    if (!organization_id || !uuidValidate(organization_id)) {
+      return res.status(400).json({ error: "Valid UUID organization_id required" });
+    }
+    if (!date || isNaN(Date.parse(date))) {
+      return res.status(400).json({ error: "Valid date required" });
+    }
+    if (!description || typeof description !== "string") {
+      return res.status(400).json({ error: "Valid description required" });
+    }
+    if (!created_by || !uuidValidate(created_by)) {
+      return res.status(400).json({ error: "Valid UUID created_by required" });
+    }
+    try {
+      const entry = AppDataSource.getRepository(GeneralLedgerEntry).create(req.body);
+      await AppDataSource.getRepository(GeneralLedgerEntry).save(entry);
+      res.json(entry);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // General Ledger Lines endpoints
+  app.get("/ledger-lines", async (req, res) => {
+    const lines = await AppDataSource.getRepository(GeneralLedgerLine).find();
+    res.json(lines);
+  });
+
+  app.post("/ledger-lines", async (req, res) => {
+    const { id, entry_id, account_id, debit, credit } = req.body;
+    if (!id || !uuidValidate(id)) {
+      return res.status(400).json({ error: "Valid UUID id required" });
+    }
+    if (!entry_id || !uuidValidate(entry_id)) {
+      return res.status(400).json({ error: "Valid UUID entry_id required" });
+    }
+    if (!account_id || !uuidValidate(account_id)) {
+      return res.status(400).json({ error: "Valid UUID account_id required" });
+    }
+    if (debit == null && credit == null) {
+      return res.status(400).json({ error: "Either debit or credit must be provided" });
+    }
+    if (debit != null && typeof debit !== "number") {
+      return res.status(400).json({ error: "debit must be a number" });
+    }
+    if (credit != null && typeof credit !== "number") {
+      return res.status(400).json({ error: "credit must be a number" });
+    }
+    try {
+      const line = AppDataSource.getRepository(GeneralLedgerLine).create(req.body);
+      await AppDataSource.getRepository(GeneralLedgerLine).save(line);
+      res.json(line);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.listen(3000, () => {
+    console.log("Server running on port 3000");
+  });
+
+  // Advanced reporting endpoint: organization-level financial summary
+  const pgPool = new Pool({
+    host: "localhost",
+    port: 5432,
+    user: "postgres",
+    password: "",
+    database: "aria_finance"
+  });
+
+  app.get("/organization-summary", async (req, res) => {
+    try {
+      const { rows } = await pgPool.query("SELECT * FROM organization_summary");
+      res.json(rows);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Additional reporting endpoints
+  app.get("/organization-cash-position", async (req, res) => {
+    try {
+      const { rows } = await pgPool.query("SELECT * FROM organization_cash_position");
+      res.json(rows);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/organization-net-worth", async (req, res) => {
+    try {
+      const { rows } = await pgPool.query("SELECT * FROM organization_net_worth");
+      res.json(rows);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/monthly-trends", async (req, res) => {
+    try {
+      const { rows } = await pgPool.query("SELECT * FROM monthly_trends");
+      res.json(rows);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+});
+
+// 4. src/models/Organization.ts
+import { Entity, PrimaryColumn, Column } from "typeorm";
+
+@Entity()
+export class Organization {
+  @PrimaryColumn("uuid")
+  id!: string;
+
+  @Column()
+  name!: string;
+
+  @Column({ type: "timestamptz" })
+  created_at!: Date;
+
+  @Column({ type: "timestamptz" })
+  updated_at!: Date;
+}
+
+// 5. src/models/User.ts
+import { Entity, PrimaryColumn, Column, ManyToOne } from "typeorm";
+import { Organization } from "./Organization";
+
+@Entity()
+export class User {
+  @PrimaryColumn("uuid")
+  id!: string;
+
+  @Column("uuid")
+  organization_id!: string;
+
+  @ManyToOne(() => Organization)
+  organization!: Organization;
+
+  @Column()
+  email!: string;
+
+  @Column()
+  password_hash!: string;
+
+  @Column()
+  role!: string;
+
+  @Column({ type: "timestamptz" })
+  created_at!: Date;
+
+  @Column({ type: "timestamptz" })
+  updated_at!: Date;
+}
